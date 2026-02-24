@@ -43,11 +43,6 @@ class _RaffleDetailPageState extends State<RaffleDetailPage> {
 
   final List<Map<String, String>> _banks = [
     {'name': 'BANCO POPULAR', 'account': '781890009', 'logo': 'popular.jpg'},
-    {
-      'name': 'BANCO BHD LEON',
-      'account': '29320070012',
-      'logo': 'bancobhd.jpg',
-    },
     {'name': 'BANRESERVAS', 'account': '9601984658', 'logo': 'banreservas.jpg'},
     {
       'name': 'ASOCIACION CIBAO',
@@ -64,9 +59,6 @@ class _RaffleDetailPageState extends State<RaffleDetailPage> {
 
   // Titular dinÃ¡mico segÃºn banco
   String get _currentAccountHolder {
-    if (_selectedBank?['name'] == 'BANCO BHD LEON') {
-      return 'Adajet Travel, SRL';
-    }
     return 'SANTO RAFAEL TEJADA';
   }
 

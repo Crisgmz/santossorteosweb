@@ -123,17 +123,32 @@ class RafflesRepository {
   }
 
   Future<List<int>> fetchSoldTicketNumbers(String sorteoId) async {
-    final response = await _client
-        .from('boletos')
-        .select('numero')
-        .eq('sorteo_id', sorteoId)
-        .filter('estado', 'in', [
-          'sold',
-          'reserved',
-        ]); // Include both sold and reserved
+    const int pageSize = 1000; // Supabase/PostgREST hard cap per page
+    const int maxRows = 25000;
+    int offset = 0;
+    final List<int> all = [];
 
-    final data = response as List<dynamic>;
-    return data.map((e) => (e['numero'] as int)).toList();
+    while (offset < maxRows) {
+      final response = await _client
+          .from('boletos')
+          .select('numero')
+          .eq('sorteo_id', sorteoId)
+          .neq('estado', 'available')
+          .range(offset, offset + pageSize - 1);
+
+      final data = response as List<dynamic>;
+      all.addAll(data.map((e) => (e['numero'] as int)));
+
+      if (data.length < pageSize) {
+        break; // last page reached
+      }
+      offset += pageSize;
+    }
+
+    print(
+      "🎟️ Fetched ${all.length} sold/unavailable tickets for Sorteo $sorteoId (paged, max $maxRows)",
+    );
+    return all;
   }
 
   Future<List<int>> fetchNextAvailableNumbers(
@@ -525,6 +540,11 @@ class RafflesRepository {
     required String telefono,
     String? email,
   }) async {
+    print('🔄 reserveTicketsRPC calling...');
+    print('  - Sorteo: $sorteoId');
+    print('  - Numbers: $numbers');
+    print('  - Buyer: $nombre ($cedula)');
+
     final params = {
       'p_sorteo_id': sorteoId,
       'p_numbers': numbers,
@@ -537,12 +557,25 @@ class RafflesRepository {
       params['p_buyer_email'] = email;
     }
 
-    final response = await _client.rpc('reserve_tickets', params: params);
+    try {
+      final response = await _client.rpc('reserve_tickets', params: params);
 
-    final data = response as List<dynamic>;
-    if (data.isEmpty) return null;
-    final first = data.first as Map<String, dynamic>;
-    return first['order_id'] as String?;
+      print('✅ reserveTicketsRPC response type: ${response.runtimeType}');
+      final data = response as List<dynamic>;
+
+      if (data.isEmpty) {
+        print('⚠️ reserveTicketsRPC returned empty list. Ticket likely taken.');
+        return null;
+      }
+
+      final first = data.first as Map<String, dynamic>;
+      final orderId = first['order_id'] as String?;
+      print('✅ Ticket reserved! OrderID: $orderId');
+      return orderId;
+    } catch (e) {
+      print('❌ Error in reserveTicketsRPC: $e');
+      return null;
+    }
   }
 
   Future<String?> saveReservationProof({
@@ -608,9 +641,12 @@ class RafflesRepository {
     required String email,
     required String nombre,
     required List<int> boletos,
+    String? orderId,
     String? comprobanteUrl,
     String? telefono,
     String? nombreSorteo,
+    double? montoTotal,
+    String? metodoPago,
   }) async {
     try {
       // AJUSTAR URL SI ES NECESARIO
@@ -621,18 +657,40 @@ class RafflesRepository {
       // Convertir lista de enteros a string separado por comas: "2, 3, 4"
       final boletosStr = boletos.join(', ');
 
+      final normalizedMetodo = metodoPago?.trim();
+      final payload = <String, dynamic>{
+        'email': email,
+        'nombre': nombre,
+        'boletos': boletosStr, // Campo nuevo 'boletos'
+        'ticket_id': boletosStr, // Backwards compatibility
+        'telefono': telefono ?? '',
+        'nombre_sorteo': nombreSorteo ?? 'Evento Multisorteos',
+      };
+
+      if (orderId != null && orderId.isNotEmpty) {
+        payload['order_id'] = orderId;
+      }
+      if (comprobanteUrl != null && comprobanteUrl.isNotEmpty) {
+        payload['comprobante_url'] = comprobanteUrl;
+      }
+      if (montoTotal != null) {
+        payload['monto_total'] = montoTotal.toStringAsFixed(2);
+      }
+      if (normalizedMetodo != null && normalizedMetodo.isNotEmpty) {
+        payload['metodo_pago'] = normalizedMetodo;
+        payload['banco'] = normalizedMetodo;
+      }
+
+      print(
+        'Payload email -> order_id: ${payload['order_id'] ?? '-'}, '
+        'monto_total: ${payload['monto_total'] ?? '-'}, '
+        'metodo_pago: ${payload['metodo_pago'] ?? '-'}',
+      );
+
       final response = await http.post(
         url,
         headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({
-          'email': email,
-          'nombre': nombre,
-          'boletos': boletosStr, // Campo nuevo 'boletos'
-          'ticket_id': boletosStr, // Backwards compatibility
-          'telefono': telefono ?? '',
-          'nombre_sorteo': nombreSorteo ?? 'Evento Multisorteos',
-          if (comprobanteUrl != null) 'comprobante_url': comprobanteUrl,
-        }),
+        body: jsonEncode(payload),
       );
 
       if (response.statusCode == 200) {

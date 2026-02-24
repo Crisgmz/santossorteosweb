@@ -1,0 +1,104 @@
+﻿LOGICA DE ENVIO DE EMAILS - SANTOSORTEOSWEB
+
+1) FLUJO PRINCIPAL (DESDE FLUTTER)
+- Archivo: lib/raffle_detail_page.dart
+  1. Reserva boletos con reserveTickets(...).
+  2. Guarda comprobante con saveReservationProof(...).
+  3. Si el usuario tiene email, llama triggerEmailPhp(...).
+
+- Archivo: lib/data/raffles_repository.dart
+  - Metodo: triggerEmailPhp(...)
+  - Endpoint: https://multisorteos.com/api_trigger_email.php
+  - Envia JSON con campos como:
+    - email, nombre, boletos, ticket_id
+    - telefono, nombre_sorteo
+    - order_id (si existe)
+    - monto_total y metodo_pago/banco (si existen)
+  - Hace POST con Content-Type application/json.
+
+2) ENTRADA BACKEND PARA ENVIO
+- Archivo: api_trigger_email.php
+  1. Habilita CORS y responde OPTIONS.
+  2. Lee JSON de entrada y valida datos.
+  3. Requiere email y boletos.
+  4. Si llega order_id (o formato Orden-...), consulta Supabase REST para completar:
+     - numeros (boletos reales)
+     - buyer_telefono
+     - sorteo_nombre
+     - monto_total
+     - banco/metodo_pago
+  5. Si no llega ruta_pdf, intenta construir una ruta por defecto en /boletos.
+  6. Llama enviarBoletoPorEmail(...) del helper.
+  7. Devuelve JSON success true/false.
+
+3) MOTOR SMTP
+- Archivo: enviar_email_helper.php
+  - Carga PHPMailer desde rutas conocidas:
+    - /PHPMailer/src/
+    - /phpmailer/src/
+    - /lib/PHPMailer/src/
+    - /ejemplo de email/lib/PHPMailer/src/
+    - /vendor/phpmailer/phpmailer/src/
+    - fallback: /vendor/autoload.php
+  - Funcion clave: enviarBoletoPorEmail(...)
+    1. Configura SMTP (host/user/pass/from).
+    2. Primer intento por SMTPS 465.
+    3. Si falla, reintenta por STARTTLS 587.
+    4. Adjunta PDF si existe.
+    5. Embebe logo (assets/imagenes/logo_completo.png) si existe.
+    6. Envia HTML + AltBody.
+    7. Registra logs en email_debug.log.
+
+4) FLUJO ALTERNO (WEBHOOK)
+- Archivo: webhook_handler.php
+  - Recibe evento de Supabase (type INSERT en reservados).
+  - Extrae buyer_email, buyer_nombre, numeros, telefono, sorteo, monto, metodo.
+  - Construye ruta PDF y llama enviarBoletoPorEmail(...).
+  - Este flujo permite envio automatico por webhook sin depender del POST de Flutter.
+
+5) ARCHIVOS REQUERIDOS (MINIMO PARA ENVIAR)
+Obligatorios:
+- api_trigger_email.php
+- enviar_email_helper.php
+- phpmailer/src/Exception.php
+- phpmailer/src/PHPMailer.php
+- phpmailer/src/SMTP.php
+
+Recomendados/operativos:
+- webhook_handler.php (si usaras webhook de Supabase)
+- assets/imagenes/logo_completo.png (logo embebido)
+- carpeta boletos/ con PDFs (si deseas adjuntos por archivo)
+- email_debug.log (se crea/actualiza automaticamente; requiere permisos de escritura)
+
+Origen en frontend (para disparo desde app):
+- lib/raffle_detail_page.dart
+- lib/data/raffles_repository.dart
+
+6) DATOS/CONFIGURACION NECESARIA
+- Credenciales SMTP validas en enviar_email_helper.php:
+  - SMTP_HOST
+  - SMTP_USER
+  - SMTP_PASS
+  - FROM_EMAIL
+  - FROM_NAME
+- Conectividad saliente del servidor a puertos SMTP 465/587.
+- Si se usa enriquecimiento por order_id:
+  - URL y API Key de Supabase en api_trigger_email.php
+  - Politicas RLS que permitan leer reservados segun tu diseno.
+
+7) EJEMPLO DE PAYLOAD JSON A api_trigger_email.php
+{
+  "email": "cliente@correo.com",
+  "nombre": "Cliente",
+  "boletos": "12, 13",
+  "telefono": "8090000000",
+  "nombre_sorteo": "Sorteo X",
+  "order_id": "uuid-opcional",
+  "monto_total": "2000.00",
+  "metodo_pago": "Banreservas"
+}
+
+8) NOTAS IMPORTANTES
+- Si no existe PDF, el correo igual puede enviarse (sin adjunto).
+- El archivo email_debug.log es la fuente principal para diagnosticar fallos SMTP.
+- Actualmente las credenciales SMTP y de Supabase estan hardcodeadas en PHP; para produccion conviene moverlas a variables de entorno.

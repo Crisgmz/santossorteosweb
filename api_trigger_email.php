@@ -30,8 +30,30 @@ $boletos = $data['boletos'] ?? $data['tickets'] ?? $data['ticket_id'] ?? '';
 $rutaPDF = $data['ruta_pdf'] ?? '';
 $telefono = $data['telefono'] ?? '';
 $nombreSorteo = $data['nombre_sorteo'] ?? 'Evento Multisorteos';
-$montoTotal = $data['monto_total'] ?? $data['monto'] ?? '';
-$metodoPago = $data['metodo_pago'] ?? $data['banco'] ?? 'N/A';
+$orderId = $data['order_id'] ?? null;
+
+$pickFirstNonEmpty = function (...$values) {
+    foreach ($values as $value) {
+        if ($value === null) {
+            continue;
+        }
+        if (is_string($value)) {
+            if (trim($value) !== '') {
+                return $value;
+            }
+            continue;
+        }
+        return $value; // numeros (incluye 0) y otros escalares
+    }
+    return null;
+};
+
+$montoTotal = $pickFirstNonEmpty($data['monto_total'] ?? null, $data['monto'] ?? null);
+$metodoPago = $pickFirstNonEmpty($data['metodo_pago'] ?? null, $data['banco'] ?? null) ?? 'N/A';
+
+if ((empty($orderId) || !is_string($orderId)) && is_string($boletos) && strpos($boletos, 'Orden-') === 0) {
+    $orderId = str_replace('Orden-', '', $boletos);
+}
 
 if (!$email || !$boletos) {
     http_response_code(400);
@@ -40,10 +62,8 @@ if (!$email || !$boletos) {
 }
 
 // === VALIDACIÓN: SI ES NULL O "ORDEN-...", BUSCAR EN SUPABASE ===
-if (strpos($boletos, 'Orden-') === 0) {
+if (!empty($orderId)) {
     // Es un ID de orden (formato antiguo o fallback), consultamos Supabase
-    $orderId = str_replace('Orden-', '', $boletos);
-
     // Configuración Supabase (Anon Key es suficiente si RLS permite leer)
     $supabaseUrl = 'https://ocnztzrtzjpfqckqrzkq.supabase.co';
     $supabaseKey = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9jbnp0enJ0empwZnFja3FyemtxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjE1OTg5MDUsImV4cCI6MjA3NzE3NDkwNX0.lLtJ4bPPAHfHeabFbdKjfZAwSOq-MrCPm0Kk-QLMLj4';
@@ -87,12 +107,16 @@ if (strpos($boletos, 'Orden-') === 0) {
                 $nombreSorteo = $record['sorteo_nombre'];
             }
 
-            // Actualizar monto y banco
-            if (empty($montoTotal) && isset($record['monto_total'])) {
+            // Actualizar monto y banco/metodo cuando falten en el payload inicial.
+            if ($montoTotal === null && array_key_exists('monto_total', $record)) {
                 $montoTotal = $record['monto_total'];
             }
-            if (($metodoPago == 'N/A' || empty($metodoPago)) && isset($record['banco'])) {
-                $metodoPago = $record['banco'];
+
+            if ($metodoPago === 'N/A' || (is_string($metodoPago) && trim($metodoPago) === '')) {
+                $metodoDesdeDb = $pickFirstNonEmpty($record['metodo_pago'] ?? null, $record['banco'] ?? null);
+                if ($metodoDesdeDb !== null) {
+                    $metodoPago = $metodoDesdeDb;
+                }
             }
 
             writeEmailLog("✅ Recuperados datos reales de Supabase para Orden $orderId: Boletos [$boletos], Tel [$telefono], Monto [$montoTotal]");
@@ -102,6 +126,13 @@ if (strpos($boletos, 'Orden-') === 0) {
     } else {
         writeEmailLog("⚠️ Fallo conexion a Supabase para verificar orden $orderId");
     }
+}
+
+if ($montoTotal === null) {
+    $montoTotal = '';
+}
+if (!is_string($metodoPago) || trim($metodoPago) === '') {
+    $metodoPago = 'N/A';
 }
 
 // 3. (Opcional) Generar ruta del PDF si no viene

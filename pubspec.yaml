@@ -48,6 +48,7 @@ dependencies:
   url_launcher: ^6.3.1
   image: ^4.3.0
   http: ^1.6.0
+  google_fonts: ^8.0.1
 
 dev_dependencies:
   flutter_test:
@@ -75,6 +76,23 @@ platforms:
 flutter:
   assets:
     - assets/imagenes/
+
+  fonts:
+    - family: NotoSans
+      fonts:
+        - asset: assets/fonts/NotoSans-Variable.ttf
+    - family: NotoSansSymbols
+      fonts:
+        - asset: assets/fonts/NotoSansSymbols-Variable.ttf
+    - family: NotoSansSymbols2
+      fonts:
+        - asset: assets/fonts/NotoSansSymbols2-Regular.ttf
+    - family: NotoEmoji
+      fonts:
+        - asset: assets/fonts/NotoEmoji-Variable.ttf
+    - family: NotoColorEmoji
+      fonts:
+        - asset: assets/fonts/NotoColorEmoji_WindowsCompatible.ttf
 
 
   # The following line ensures that the Material Icons font is

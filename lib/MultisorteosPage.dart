@@ -104,8 +104,8 @@ class _MultisorteosPageState extends State<MultisorteosPage> {
     if (ctx != null) {
       Scrollable.ensureVisible(
         ctx,
-        duration: const Duration(milliseconds: 700),
-        curve: Curves.easeInOutCubic,
+        duration: const Duration(milliseconds: 800),
+        curve: Curves.easeInOutQuart,
         alignment: 0.05, // Slight offset from top
       );
     } else {
@@ -434,7 +434,7 @@ class _MultisorteosPageState extends State<MultisorteosPage> {
   }
 
   // =====================================================================
-// DRAWER (MENÚ LATERAL MÓVIL)
+  // DRAWER (MENÚ LATERAL MÓVIL)
   // =====================================================================
   Widget _buildDrawer() {
     return Drawer(
@@ -1251,9 +1251,11 @@ class _MultisorteosPageState extends State<MultisorteosPage> {
                     final sortedSorteos = List<Sorteo>.from(finishedSorteos)
                       ..sort((a, b) {
                         final fechaA =
-                            a.fechaSorteo ?? DateTime.fromMillisecondsSinceEpoch(0);
+                            a.fechaSorteo ??
+                            DateTime.fromMillisecondsSinceEpoch(0);
                         final fechaB =
-                            b.fechaSorteo ?? DateTime.fromMillisecondsSinceEpoch(0);
+                            b.fechaSorteo ??
+                            DateTime.fromMillisecondsSinceEpoch(0);
                         return fechaB.compareTo(fechaA);
                       });
 

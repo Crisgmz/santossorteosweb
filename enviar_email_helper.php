@@ -153,7 +153,9 @@ function enviarBoletoPorEmail(
             $cantidadBoletos = substr_count($boletos, ',') + 1;
         }
 
-        $montoVisual = $montoTotal ? "RD$ " . number_format((float) $montoTotal, 2) : "N/A";
+        $montoTieneValor = !($montoTotal === '' || $montoTotal === null);
+        $montoVisual = $montoTieneValor ? "RD$ " . number_format((float) $montoTotal, 2) : "N/A";
+        $metodoPagoVisual = trim((string) $metodoPago) !== '' ? $metodoPago : 'N/A';
 
         // Imagen Logo (Embedded CID)
         // ruta fisica donde esta el logo en el servidor. Ajustar si es necesario.
@@ -230,7 +232,7 @@ function enviarBoletoPorEmail(
                 <tfoot>
                      <tr>
                         <td style="padding:12px; text-align:right; color:#666;">Método de Pago:</td>
-                        <td style="padding:12px; text-align:right; color:#333;">{$metodoPago}</td>
+                        <td style="padding:12px; text-align:right; color:#333;">{$metodoPagoVisual}</td>
                     </tr>
                     <tr style="background-color:#fdfdfd;">
                         <td style="padding:12px; text-align:right; font-weight:bold; color:#2c3e50; font-size:16px;">Total Pagado:</td>

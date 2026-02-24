@@ -39,8 +39,27 @@ $telefono = $record['buyer_telefono'] ?? $record['telefono'] ?? $record['celular
 $nombreSorteo = $record['sorteo_nombre'] ?? $record['nombre_sorteo'] ?? 'Evento Multisorteos';
 
 // Intentar obtener montos y metodo de pago
-$montoTotal = $record['monto_total'] ?? '';
-$metodoPago = $record['banco'] ?? 'N/A';
+$pickFirstNonEmpty = function (...$values) {
+    foreach ($values as $value) {
+        if ($value === null) {
+            continue;
+        }
+        if (is_string($value)) {
+            if (trim($value) !== '') {
+                return $value;
+            }
+            continue;
+        }
+        return $value; // numeros (incluye 0)
+    }
+    return null;
+};
+
+$montoTotal = $pickFirstNonEmpty($record['monto_total'] ?? null);
+if ($montoTotal === null) {
+    $montoTotal = '';
+}
+$metodoPago = $pickFirstNonEmpty($record['metodo_pago'] ?? null, $record['banco'] ?? null) ?? 'N/A';
 
 writeEmailLog("📦 Procesando orden para: $nombreCliente ($emailCliente) - Boletos: $boletos - Tel: $telefono - Monto: $montoTotal");
 

@@ -12,6 +12,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'ticket_image_saver_stub.dart'
     if (dart.library.html) 'ticket_image_saver_web.dart'
@@ -31,6 +32,7 @@ class RaffleDetailPage extends StatefulWidget {
 }
 
 class _RaffleDetailPageState extends State<RaffleDetailPage> {
+  final SupabaseClient _supabase = Supabase.instance.client;
   final _repo = RafflesRepository();
   late Future<Sorteo> _sorteoFuture;
   final ScrollController _scrollController = ScrollController();
@@ -57,6 +59,22 @@ class _RaffleDetailPageState extends State<RaffleDetailPage> {
   List<VerifiedTicket> _tickets = [];
   bool _busquedaNumeroExacta = false;
   final Map<String, GlobalKey> _ticketKeys = {};
+  bool _reservationComplete = false;
+
+  // Debugger state
+  bool _debugMode = false;
+  final List<String> _debugLogs = [];
+
+  void _log(String message) {
+    print("DEBUG: $message");
+    if (_debugMode && mounted) {
+      setState(() {
+        _debugLogs.add(
+          "${DateTime.now().toString().split(' ').last.substring(0, 8)} - $message",
+        );
+      });
+    }
+  }
 
   // Image gallery state
   int _currentImageIndex = 0;
@@ -66,6 +84,7 @@ class _RaffleDetailPageState extends State<RaffleDetailPage> {
   final Set<int> _selectedTickets = {};
   final Set<int> _soldTicketNumbers = {};
   int _ticketsToShow = 100; // Show 100 tickets at a time
+  RealtimeChannel? _ticketsChannel;
 
   // Color primario unificado (mismo azul)
   // Color primario unificado alineado con MultisorteosPage
@@ -73,11 +92,6 @@ class _RaffleDetailPageState extends State<RaffleDetailPage> {
 
   final List<Map<String, String>> _banks = [
     {'name': 'BANCO POPULAR', 'account': '781890009', 'logo': 'popular.jpg'},
-    {
-      'name': 'BANCO BHD LEON',
-      'account': '29320070012',
-      'logo': 'bancobhd.jpg',
-    },
     {'name': 'BANRESERVAS', 'account': '9601984658', 'logo': 'banreservas.jpg'},
     {
       'name': 'ASOCIACION CIBAO',
@@ -104,9 +118,6 @@ class _RaffleDetailPageState extends State<RaffleDetailPage> {
 
   // Titular dinámico según banco
   String get _currentAccountHolder {
-    if (_selectedBank?['name'] == 'BANCO BHD LEON') {
-      return 'Adajet Travel, SRL';
-    }
     if (_selectedBank?['name'] == 'TARJETA DE CRÉDITO (LINK DE PAGO)') {
       return 'Solicitud vía WhatsApp';
     }
@@ -117,7 +128,12 @@ class _RaffleDetailPageState extends State<RaffleDetailPage> {
   void initState() {
     super.initState();
     _sorteoFuture = _repo.fetchRaffleDetail(widget.initialSorteo.id);
+    // if (_banks.isNotEmpty) {
+    //   _selectedBank = _banks.first;
+    // }
+    _selectedBank = null;
     _loadSoldTickets();
+    _subscribeToTicketUpdates();
   }
 
   Future<void> _loadSoldTickets() async {
@@ -125,13 +141,53 @@ class _RaffleDetailPageState extends State<RaffleDetailPage> {
       final soldNumbers = await _repo.fetchSoldTicketNumbers(
         widget.initialSorteo.id,
       );
+      if (!mounted) return;
       setState(() {
-        _soldTicketNumbers.clear();
-        _soldTicketNumbers.addAll(soldNumbers);
+        _soldTicketNumbers
+          ..clear()
+          ..addAll(soldNumbers);
+        // Evita que el usuario seleccione o mantenga boletos que ya no estan libres
+        _selectedTickets.removeWhere(_soldTicketNumbers.contains);
       });
     } catch (e) {
       print('Error loading sold tickets: $e');
     }
+  }
+
+  void _subscribeToTicketUpdates() {
+    _ticketsChannel?.unsubscribe();
+    _ticketsChannel = _supabase
+        .channel('boletos_${widget.initialSorteo.id}')
+        .onPostgresChanges(
+          event: PostgresChangeEvent.update,
+          schema: 'public',
+          table: 'boletos',
+          filter: PostgresChangeFilter(
+            type: PostgresChangeFilterType.eq,
+            column: 'sorteo_id',
+            value: widget.initialSorteo.id,
+          ),
+          callback: (payload) {
+            final record = payload.newRecord;
+            if (record == null || !mounted) return;
+
+            final numero = record['numero'];
+            final estado = record['estado'];
+
+            if (numero is! int || estado is! String) return;
+
+            setState(() {
+              if (estado == 'available') {
+                _soldTicketNumbers.remove(numero);
+              } else {
+                _soldTicketNumbers.add(numero);
+              }
+              // Si un boleto cambia a reservado/vendido, quitalo de la seleccion actual
+              _selectedTickets.remove(numero);
+            });
+          },
+        )
+        .subscribe();
   }
 
   @override
@@ -144,40 +200,90 @@ class _RaffleDetailPageState extends State<RaffleDetailPage> {
     _emailCtrl.dispose();
     _verificadorCtrl.dispose();
     _autoScrollTimer?.cancel(); // Cancel the timer
+    _ticketsChannel?.unsubscribe();
     super.dispose();
   }
 
   Future<void> _onConfirmar(Sorteo sorteo) async {
-    if (!_canConfirm()) return;
+    _log(
+      "Inicio de proceso de confirmación para sorteo: ${sorteo.titulo} (ID: ${sorteo.id})",
+    );
+
+    if (!_canConfirm()) {
+      _log("Validación fallida: _canConfirm() retornó false");
+      return;
+    }
+
+    if (_selectedBank == null) {
+      _log("Error: Banco no seleccionado");
+      setState(() {
+        _feedback = 'Selecciona un método de pago antes de confirmar.';
+      });
+      return;
+    }
+    _log("Banco seleccionado: ${_selectedBank?['name']}");
 
     // Si NO es tarjeta de crédito (link de pago), exigimos la imagen
     final isLinkPayment =
         _selectedBank?['name'] == 'TARJETA DE CRÉDITO (LINK DE PAGO)';
     if (!isLinkPayment && (_imageBytes == null || _imageFileName == null)) {
+      _log(
+        "Error: Comprobante no adjuntado (requerido para este método de pago)",
+      );
       setState(() {
         _feedback = 'Adjunta el comprobante antes de confirmar.';
       });
       return;
     }
+    _log(
+      "Validación de comprobante exitosa (LinkPayment: $isLinkPayment, Imagen: ${_imageFileName ?? 'N/A'})",
+    );
 
     setState(() {
       _loading = true;
       _feedback = null;
+      if (_debugMode) _debugLogs.clear(); // Limpiar logs previos al reintentar
     });
 
     try {
-      // Tomar los siguientes numeros disponibles (orden creciente) y reservarlos
-      final disponibles = await _repo.fetchNextAvailableNumbers(
-        sorteo.id,
-        _cantidad,
-      );
-      final reservados = disponibles.take(_cantidad).toList();
-
-      if (disponibles.length < _cantidad) {
+      // Sincroniza boletos antes de confirmar para evitar choques con reservas recientes
+      await _loadSoldTickets();
+      final conflicts = _selectedTickets
+          .where((n) => _soldTicketNumbers.contains(n))
+          .toList();
+      if (conflicts.isNotEmpty) {
+        _log("Conflicto: boletos ya tomados $conflicts");
         setState(() {
-          _feedback = 'No hay suficientes boletos disponibles.';
+          _feedback =
+              'Los boletos ${conflicts.join(', ')} ya fueron reservados o vendidos. Selecciona otros.';
         });
         return;
+      }
+
+      _log("Obteniendo números de boletos...");
+      // Use manually selected tickets if available, otherwise fetch next available
+      List<int> reservados;
+      if (_selectedTickets.isNotEmpty) {
+        reservados = _selectedTickets.toList()..sort();
+        _log("Usando tickets seleccionados manualmente: $reservados");
+      } else {
+        _log("Solicitando $_cantidad tickets automáticos al servidor...");
+        final disponibles = await _repo.fetchNextAvailableNumbers(
+          sorteo.id,
+          _cantidad,
+        );
+        reservados = disponibles.take(_cantidad).toList();
+        _log("Tickets automáticos obtenidos: $reservados");
+
+        if (disponibles.length < _cantidad) {
+          _log(
+            "Error: Cantidad insuficiente. Solicitados: $_cantidad, Disponibles: ${disponibles.length}",
+          );
+          setState(() {
+            _feedback = 'No hay suficientes boletos disponibles.';
+          });
+          return;
+        }
       }
 
       final buyerName =
@@ -188,6 +294,11 @@ class _RaffleDetailPageState extends State<RaffleDetailPage> {
           ? _emailCtrl.text.trim()
           : null;
 
+      _log(
+        "Datos del comprador: $buyerName, Ced: $buyerId, Tel: $buyerPhone, Email: $buyerEmail",
+      );
+
+      _log("Enviando solicitud de reserva (reserveTickets)...");
       final orderId = await _repo.reserveTickets(
         sorteoId: sorteo.id,
         numbers: reservados,
@@ -198,16 +309,28 @@ class _RaffleDetailPageState extends State<RaffleDetailPage> {
       );
 
       if (orderId == null) {
+        _log("Error: reserveTickets retornó null");
         setState(() {
-          _feedback = 'No se pudo reservar, intenta nuevamente.';
+          // "Error" trigger makes the text red
+          _feedback =
+              'Error: No se pudo completar la reserva. Es posible que los boletos ya hayan sido tomados. Por favor intenta nuevamente.';
         });
+        // If manual selection, maybe force refresh of sold tickets
+        if (_selectedTickets.isNotEmpty) {
+          _loadSoldTickets();
+        }
         return;
       }
+      _log("Reserva exitosa. Order ID: $orderId");
 
       final int paidTickets = _calculatePaidTickets(sorteo, _cantidad);
       final double totalAmount = sorteo.precioTicket * paidTickets;
       final int freeTickets = _cantidad - paidTickets;
+      _log(
+        "Cálculo de pago: Total: $totalAmount, Pagados: $paidTickets, Gratis: $freeTickets",
+      );
 
+      _log("Guardando prueba de reserva (saveReservationProof)...");
       final publicUrl = await _repo.saveReservationProof(
         orderId: orderId,
         sorteoId: sorteo.id,
@@ -221,19 +344,35 @@ class _RaffleDetailPageState extends State<RaffleDetailPage> {
         montoTotal: totalAmount,
         email: buyerEmail,
       );
+      _log("Prueba guardada. URL Comprobante: ${publicUrl ?? 'N/A'}");
 
       if (buyerEmail != null) {
-        _repo.triggerEmailPhp(
+        _log("Iniciando envío de email a $buyerEmail...");
+        print(
+          'Email payload source -> orderId: $orderId, '
+          'montoTotal: ${totalAmount.toStringAsFixed(2)}, '
+          'metodoPago: ${_selectedBank?['name']}',
+        );
+        await _repo.triggerEmailPhp(
           email: buyerEmail,
           nombre: buyerName,
           boletos: reservados,
+          orderId: orderId,
           comprobanteUrl: publicUrl,
           telefono: buyerPhone,
           nombreSorteo: sorteo.titulo,
+          montoTotal: totalAmount,
+          metodoPago: _selectedBank?['name'],
         );
+        _log(
+          "Proceso de email completado (verificar consola para confirmación PHP)",
+        );
+      } else {
+        _log("No se envió email (campo email vacío)");
       }
 
       if (isLinkPayment) {
+        _log("Procesando pago por Link (WhatsApp)...");
         // Enviar a WhatsApp con formato solicitado
         String boletosText = "$_cantidad";
         if (freeTickets > 0) {
@@ -257,7 +396,9 @@ class _RaffleDetailPageState extends State<RaffleDetailPage> {
             Uri.parse(whatsappUrl),
             mode: LaunchMode.externalApplication,
           );
+          _log("WhatsApp lanzado correctamente");
         } else {
+          _log("Error: No se pudo lanzar la URL de WhatsApp");
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
               const SnackBar(
@@ -268,13 +409,29 @@ class _RaffleDetailPageState extends State<RaffleDetailPage> {
         }
       }
 
-      await _showReservationDialog();
-      _goToHome(search: buyerPhone);
+      _log("Mostrando diálogo de éxito...");
+      final goToVerificador = await _showReservationDialog(sorteo.id);
 
-      setState(() {
-        _feedback = 'Boletos reservados! Nuestro equipo está confirmando.';
-      });
-    } catch (e) {
+      if (goToVerificador == true && mounted) {
+        _log("Navegando al verificador...");
+        // Fill verificador with the phone number and trigger search
+        _verificadorCtrl.text = buyerPhone;
+        setState(() {
+          _reservationComplete = true;
+          _feedback = null;
+        });
+        // Wait a frame for the UI to rebuild, then scroll and search
+        await Future.delayed(const Duration(milliseconds: 300));
+        _scrollToVerificador();
+        await Future.delayed(const Duration(milliseconds: 400));
+        _buscarBoleto(sorteo.id);
+      } else {
+        _log("Navegando al inicio...");
+        _goToHome(search: buyerPhone);
+      }
+    } catch (e, stack) {
+      _log("Excepción crítica en _onConfirmar: $e");
+      _log("Stacktrace: $stack");
       setState(() {
         _feedback = 'Error: $e';
       });
@@ -284,98 +441,107 @@ class _RaffleDetailPageState extends State<RaffleDetailPage> {
           _loading = false;
         });
       }
+      _log("Fin del proceso de _onConfirmar (loading=false)");
     }
   }
 
-  Future<void> _showReservationDialog() async {
-    if (!mounted) return;
+  Future<bool?> _showReservationDialog(String sorteoId) async {
+    if (!mounted) return null;
 
-    // Generar el link con el número de teléfono limpio (solo dígitos si es necesario, pero aquí usamos input directo)
-    // El formato solicitado es: multisorteos.com/verificador/ + telefono
-    // Asumimos que se desea incluir https:// para que sea un link válido
-    final phone = _telefonoCtrl.text.trim();
-    final link = 'https://multisorteos.com/?phone=$phone';
-
-    await showDialog<void>(
+    return showDialog<bool>(
       context: context,
       barrierDismissible: false,
-      builder: (context) {
-        return AlertDialog(
+      builder: (dialogContext) {
+        return Dialog(
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: BorderRadius.circular(24),
           ),
-          title: Row(
-            children: [
-              const Icon(Icons.check_circle, color: Colors.green, size: 28),
-              const SizedBox(width: 10),
-              const Text('Reserva realizada'),
-            ],
+          insetPadding: const EdgeInsets.symmetric(
+            horizontal: 28,
+            vertical: 24,
           ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Su ticket ha sido reservado, nuestro equipo está confirmando.',
-                style: TextStyle(fontSize: 16),
-              ),
-              const SizedBox(height: 16),
-              const Text(
-                'Puede verificar el estado de sus boletos en el siguiente enlace:',
-                style: TextStyle(fontSize: 14, color: Colors.black87),
-              ),
-              const SizedBox(height: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 8,
+          child: Container(
+            constraints: const BoxConstraints(maxWidth: 400),
+            padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 40),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(24),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                // Large check icon
+                Container(
+                  width: 80,
+                  height: 80,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF1B2A4A),
+                    shape: BoxShape.circle,
+                    boxShadow: [
+                      BoxShadow(
+                        color: const Color(0xFF1B2A4A).withValues(alpha: 0.3),
+                        blurRadius: 20,
+                        offset: const Offset(0, 8),
+                      ),
+                    ],
+                  ),
+                  child: const Icon(Icons.check, color: Colors.white, size: 44),
                 ),
-                decoration: BoxDecoration(
-                  color: Colors.grey.shade100,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: Colors.grey.shade300),
+                const SizedBox(height: 28),
+                // Title
+                const Text(
+                  'Boletos\nregistrados\ncorrectamente!',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 28,
+                    fontWeight: FontWeight.w900,
+                    color: Color(0xFF1B2A4A),
+                    height: 1.2,
+                    letterSpacing: -0.5,
+                  ),
                 ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        link,
-                        style: TextStyle(
-                          color: primaryColor,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 13,
-                        ),
-                        overflow: TextOverflow.ellipsis,
+                const SizedBox(height: 20),
+                // Subtitle
+                const Text(
+                  'El evento se realizará cuando la\nplataforma cierre el proceso de\nparticipación.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 16,
+                    color: Colors.black54,
+                    height: 1.5,
+                  ),
+                ),
+                const SizedBox(height: 32),
+                // VER MIS BOLETOS button
+                SizedBox(
+                  width: double.infinity,
+                  height: 56,
+                  child: ElevatedButton(
+                    onPressed: () => Navigator.of(dialogContext).pop(true),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF2196F3),
+                      foregroundColor: Colors.white,
+                      elevation: 4,
+                      shadowColor: const Color(
+                        0xFF2196F3,
+                      ).withValues(alpha: 0.4),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(30),
                       ),
                     ),
-                    IconButton(
-                      icon: const Icon(Icons.copy, size: 20),
-                      color: Colors.grey.shade700,
-                      onPressed: () {
-                        Clipboard.setData(ClipboardData(text: link));
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('Enlace copiado al portapapeles'),
-                            behavior: SnackBarBehavior.floating,
-                            duration: Duration(seconds: 2),
-                          ),
-                        );
-                      },
+                    child: const Text(
+                      'VER MIS BOLETOS',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 1,
+                      ),
                     ),
-                  ],
+                  ),
                 ),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(),
-              child: const Text(
-                'Entendido',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-              ),
+              ],
             ),
-          ],
+          ),
         );
       },
     );
@@ -388,12 +554,16 @@ class _RaffleDetailPageState extends State<RaffleDetailPage> {
         _cedulaCtrl.text.trim().isNotEmpty &&
         _telefonoCtrl.text.trim().isNotEmpty;
 
+    if (_selectedBank == null) {
+      return false;
+    }
+
     if (_selectedBank?['name'] == 'TARJETA DE CRÉDITO (LINK DE PAGO)') {
       return basic;
     }
 
     return basic && _imageFileName != null;
-    // Banco es opcional, pero comprobante es obligatorio (salvo Link de Pago)
+    // Banco obligatorio; comprobante obligatorio salvo Link de Pago.
   }
 
   void _goToHome({String? search}) {
@@ -529,7 +699,7 @@ class _RaffleDetailPageState extends State<RaffleDetailPage> {
                                 ],
                               ),
                             )
-                          else ...[
+                          else if (!_reservationComplete) ...[
                             const SizedBox(height: 16),
 
                             // Formulario de datos personales
@@ -565,7 +735,7 @@ class _RaffleDetailPageState extends State<RaffleDetailPage> {
                                       ),
                                       const SizedBox(width: 8),
                                       const Text(
-                                        'MODOS DE PAGO (Opcional)',
+                                        'MODOS DE PAGO',
                                         style: TextStyle(
                                           fontSize: 16,
                                           fontWeight: FontWeight.w900,
@@ -575,7 +745,7 @@ class _RaffleDetailPageState extends State<RaffleDetailPage> {
                                   ),
                                   const SizedBox(height: 8),
                                   const Text(
-                                    'Elegir una opción (si aplica)',
+                                    'Elige un método para registrar tu compra',
                                     style: TextStyle(
                                       color: Colors.black54,
                                       fontSize: 13,
@@ -863,6 +1033,61 @@ class _RaffleDetailPageState extends State<RaffleDetailPage> {
                                 ),
                               ),
                             ],
+                            const SizedBox(height: 20),
+                            // Debugger Toggle
+                            Center(
+                              child: InkWell(
+                                onTap: () {
+                                  setState(() {
+                                    _debugMode = !_debugMode;
+                                  });
+                                },
+                                child: Padding(
+                                  padding: const EdgeInsets.all(8.0),
+                                  child: Text(
+                                    _debugMode
+                                        ? "🪲 Ocultar Debugger"
+                                        : "🪲 Mostrar Debugger",
+                                    style: TextStyle(
+                                      color: Colors.grey.shade600,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            if (_debugMode)
+                              Container(
+                                margin: const EdgeInsets.only(top: 10),
+                                padding: const EdgeInsets.all(12),
+                                height: 200,
+                                width: double.infinity,
+                                decoration: BoxDecoration(
+                                  color: Colors.black87,
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: Colors.grey.shade700,
+                                  ),
+                                ),
+                                child: ListView.builder(
+                                  itemCount: _debugLogs.length,
+                                  itemBuilder: (context, index) {
+                                    return Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        vertical: 2,
+                                      ),
+                                      child: Text(
+                                        _debugLogs[index],
+                                        style: const TextStyle(
+                                          color: Colors.greenAccent,
+                                          fontFamily: 'Courier',
+                                          fontSize: 11,
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ),
                           ],
                           const SizedBox(height: 40),
                           _buildVerificador(sorteo),
@@ -3057,6 +3282,7 @@ class _RaffleDetailPageState extends State<RaffleDetailPage> {
       ],
     );
   }
+
   Widget _ticketCard(VerifiedTicket t, DateFormat dateFmt) {
     final fecha = t.soldAt != null
         ? dateFmt.format(t.soldAt!.toLocal())
@@ -3260,6 +3486,7 @@ class _RaffleDetailPageState extends State<RaffleDetailPage> {
       ),
     );
   }
+
   Widget _ticketActionButtons(VerifiedTicket t) {
     return Row(
       children: [
@@ -3309,6 +3536,7 @@ class _RaffleDetailPageState extends State<RaffleDetailPage> {
       ],
     );
   }
+
   Future<void> _downloadTicket(VerifiedTicket t) async {
     final key = _ticketKeys[_ticketKeyId(t)];
     if (key == null) return;
@@ -3349,4 +3577,3 @@ class _RaffleDetailPageState extends State<RaffleDetailPage> {
     }
   }
 }
-
