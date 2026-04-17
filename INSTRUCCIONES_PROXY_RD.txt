@@ -1,0 +1,98 @@
+============================================================
+INSTRUCCIONES - CORRECCION DNS REPUBLICA DOMINICANA
+============================================================
+Problema: Los ISPs de Republica Dominicana no resuelven
+el dominio de Supabase (ocnztzrtzjpfqckqrzkq.supabase.co).
+
+Solucion: Se creo un proxy en api.multisorteos.com que
+redirige las peticiones a Supabase.
+
+============================================================
+CAMBIOS NECESARIOS EN CUALQUIER APP QUE USE SUPABASE
+============================================================
+
+1. BUSCAR en todo el proyecto:
+   https://ocnztzrtzjpfqckqrzkq.supabase.co
+
+2. REEMPLAZAR por:
+   https://api.multisorteos.com
+
+3. Archivos tipicos donde aparece:
+   - lib/env.dart (o donde tengas la configuracion de Supabase)
+   - .env
+   - Cualquier archivo PHP que llame a Supabase directamente
+   - Cualquier archivo de configuracion
+
+4. El anonKey NO cambia, se mantiene igual:
+   eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9jbnp0enJ0empwZnFja3FyemtxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjE1OTg5MDUsImV4cCI6MjA3NzE3NDkwNX0.lLtJ4bPPAHfHeabFbdKjfZAwSOq-MrCPm0Kk-QLMLj4
+
+============================================================
+PARA EL PANEL ADMINISTRATIVO (INSTALABLE)
+============================================================
+
+Paso 1: Abrir el proyecto del panel administrativo
+
+Paso 2: Buscar el archivo de configuracion de Supabase.
+        Normalmente es uno de estos:
+        - lib/env.dart
+        - lib/config.dart
+        - lib/constants.dart
+        - lib/supabase_config.dart
+        - .env
+
+Paso 3: Cambiar la URL de Supabase:
+
+   ANTES:
+   const supabaseUrl = 'https://ocnztzrtzjpfqckqrzkq.supabase.co';
+
+   DESPUES:
+   const supabaseUrl = 'https://api.multisorteos.com';
+
+Paso 4: Rebuild la app:
+   - Flutter desktop: flutter build windows
+   - Flutter web: flutter build web
+
+Paso 5: Reinstalar/redistribuir la app actualizada
+
+============================================================
+CONFIGURACION DEL PROXY (YA APLICADA)
+============================================================
+
+Ubicacion: /home/pjwxfvqm/api.multisorteos.com/
+
+Archivos en el servidor:
+  - index.php  (el proxy PHP)
+  - .htaccess  (redireccion de rutas)
+
+DNS en Cloudflare:
+  - Registro A: api -> 50.31.177.89 (Proxied)
+
+.htaccess debe contener:
+  <IfModule mod_rewrite.c>
+      RewriteEngine On
+      RewriteBase /
+      RewriteCond %{REQUEST_FILENAME} !-f
+      RewriteCond %{REQUEST_FILENAME} !-d
+      RewriteRule . index.php [L]
+  </IfModule>
+
+============================================================
+VERIFICACION
+============================================================
+
+Para verificar que el proxy funciona, abrir en el navegador:
+https://api.multisorteos.com/rest/v1/
+
+Debe mostrar:
+{"message":"No API key found in request","hint":"No `apikey` request header or url param was found."}
+
+Si muestra ese mensaje, el proxy esta funcionando correctamente.
+
+============================================================
+NOTAS
+============================================================
+- El proxy esta en Banahosting (IP: 50.31.177.89)
+- Cloudflare maneja el DNS de multisorteos.com
+- El proxy redirige TODO el trafico a Supabase de forma transparente
+- No se necesitan cambios en la base de datos ni en Supabase
+- Solo se cambia la URL de conexion en las apps cliente

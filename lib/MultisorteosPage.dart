@@ -2387,6 +2387,7 @@ class _SorteoCardState extends State<SorteoCard> {
   }
 
   Widget _buildProgressBar(double percent) {
+    final bool isCriticalDemand = percent > 90;
     final bool isHighDemand = percent > 70;
     return Container(
       height: 10,
@@ -2401,17 +2402,21 @@ class _SorteoCardState extends State<SorteoCard> {
         child: Container(
           decoration: BoxDecoration(
             gradient: LinearGradient(
-              colors: isHighDemand
+              colors: isCriticalDemand
+                  ? [const Color(0xFFEF4444), const Color(0xFFDC2626)]
+                  : isHighDemand
                   ? [kGoldColor, kGoldLight]
                   : [const Color(0xFF22C55E), const Color(0xFF16A34A)],
             ),
             borderRadius: BorderRadius.circular(5),
             boxShadow: [
               BoxShadow(
-                color: isHighDemand
+                color: isCriticalDemand
+                    ? const Color(0xFFDC2626).withValues(alpha: 0.45)
+                    : isHighDemand
                     ? kGoldColor.withValues(alpha: 0.6)
                     : const Color(0xFF16A34A).withValues(alpha: 0.4),
-                blurRadius: isHighDemand ? 12 : 6,
+                blurRadius: (isCriticalDemand || isHighDemand) ? 12 : 6,
                 offset: const Offset(0, 2),
               ),
             ],

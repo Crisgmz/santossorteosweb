@@ -14,12 +14,19 @@ class Premio {
   });
 
   factory Premio.fromMap(Map<String, dynamic> map) {
+    String? fixUrl(String? url) {
+      if (url == null) return null;
+      return url.replaceAll(
+          'https://ocnztzrtzjpfqckqrzkq.supabase.co', 
+          'https://api.multisorteos.com');
+    }
+    
     return Premio(
       id: map['id'] as String,
       posicion: (map['posicion'] ?? 1) as int,
       titulo: (map['titulo'] ?? '').toString(),
       descripcion: map['descripcion'] as String?,
-      imagenUrl: map['imagen_url'] as String?,
+      imagenUrl: fixUrl(map['imagen_url'] as String?),
     );
   }
 }
@@ -63,6 +70,15 @@ class Sorteo {
     final imagenesData = map['imagenes'] as List<dynamic>? ?? [];
     final rawEstado = map['estado'];
     final normalizedEstado = (rawEstado ?? '').toString().trim().toLowerCase();
+    
+    // Función para reemplazar la URL de supabase por el proxy
+    String fixUrl(String? url) {
+      if (url == null) return '';
+      return url.replaceAll(
+          'https://ocnztzrtzjpfqckqrzkq.supabase.co', 
+          'https://api.multisorteos.com');
+    }
+
     return Sorteo(
       id: map['id'] as String,
       titulo: (map['titulo'] ?? '').toString(),
@@ -72,8 +88,8 @@ class Sorteo {
       fechaSorteo: map['fecha_sorteo'] != null
           ? DateTime.tryParse(map['fecha_sorteo'])
           : null,
-      imagenUrl: map['imagen_url'] as String?,
-      imagenes: imagenesData.map((e) => e.toString()).toList(),
+      imagenUrl: fixUrl(map['imagen_url'] as String?),
+      imagenes: imagenesData.map((e) => fixUrl(e.toString())).where((s) => s.isNotEmpty).toList(),
       mostrarNumeros: map['mostrar_numeros'] as bool? ?? true,
       premios: premiosData
           .map((p) => Premio.fromMap(p as Map<String, dynamic>))
@@ -140,6 +156,13 @@ class VerifiedTicket {
   });
 
   factory VerifiedTicket.fromMap(Map<String, dynamic> map) {
+    String? fixUrl(String? url) {
+      if (url == null) return null;
+      return url.replaceAll(
+          'https://ocnztzrtzjpfqckqrzkq.supabase.co', 
+          'https://api.multisorteos.com');
+    }
+
     return VerifiedTicket(
       boletoId: (map['id'] ?? '').toString(),
       numero: int.tryParse('${map['numero']}') ?? 0,
@@ -163,7 +186,7 @@ class VerifiedTicket {
       soldAt: map['sold_at'] != null
           ? DateTime.tryParse(map['sold_at'].toString())
           : null,
-      sorteoImagenUrl: map['sorteo']?['imagen_url'] as String?,
+      sorteoImagenUrl: fixUrl(map['sorteo']?['imagen_url'] as String?),
     );
   }
 }

@@ -65,7 +65,7 @@ if (!$email || !$boletos) {
 if (!empty($orderId)) {
     // Es un ID de orden (formato antiguo o fallback), consultamos Supabase
     // Configuración Supabase (Anon Key es suficiente si RLS permite leer)
-    $supabaseUrl = 'https://ocnztzrtzjpfqckqrzkq.supabase.co';
+    $supabaseUrl = 'https://api.multisorteos.com';
     $supabaseKey = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9jbnp0enJ0empwZnFja3FyemtxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjE1OTg5MDUsImV4cCI6MjA3NzE3NDkwNX0.lLtJ4bPPAHfHeabFbdKjfZAwSOq-MrCPm0Kk-QLMLj4';
 
     // Agregamos monto_total y banco a la seleccion

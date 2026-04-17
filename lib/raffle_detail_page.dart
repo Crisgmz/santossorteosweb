@@ -50,6 +50,7 @@ class _RaffleDetailPageState extends State<RaffleDetailPage> {
   String? _imageFileName;
   Uint8List? _imageBytes;
   Map<String, String>? _selectedBank;
+  bool _accountCopied = false;
 
   // Verificador de boletos
   final _verificadorCtrl = TextEditingController();
@@ -94,6 +95,11 @@ class _RaffleDetailPageState extends State<RaffleDetailPage> {
     {'name': 'BANCO POPULAR', 'account': '781890009', 'logo': 'popular.jpg'},
     {'name': 'BANRESERVAS', 'account': '9601984658', 'logo': 'banreservas.jpg'},
     {
+      'name': 'BANCO BHD LEON',
+      'account': '29320070012',
+      'logo': 'bancobhd.jpg',
+    },
+    {
       'name': 'ASOCIACION CIBAO',
       'account': '100060299157',
       'logo': 'asociacioncibao.jpg',
@@ -120,6 +126,9 @@ class _RaffleDetailPageState extends State<RaffleDetailPage> {
   String get _currentAccountHolder {
     if (_selectedBank?['name'] == 'TARJETA DE CRÉDITO (LINK DE PAGO)') {
       return 'Solicitud vía WhatsApp';
+    }
+    if (_selectedBank?['name'] == 'BANCO BHD LEON') {
+      return 'Adajet Travel, S.R.L';
     }
     return 'SANTO RAFAEL TEJADA';
   }
@@ -788,14 +797,67 @@ class _RaffleDetailPageState extends State<RaffleDetailPage> {
                                                   ),
                                                 ),
                                               ),
-                                              IconButton(
-                                                icon: const Icon(
-                                                  Icons.copy,
-                                                  size: 18,
-                                                ),
+                                              TextButton(
                                                 onPressed: () {
-                                                  // TODO: copiar al portapapeles si quieres
+                                                  final account =
+                                                      _selectedBank?['account'];
+                                                  if (account == null ||
+                                                      account.isEmpty) {
+                                                    return;
+                                                  }
+                                                  Clipboard.setData(
+                                                    ClipboardData(
+                                                      text: account,
+                                                    ),
+                                                  );
+                                                  setState(() {
+                                                    _accountCopied = true;
+                                                  });
+                                                  Future.delayed(
+                                                    const Duration(seconds: 2),
+                                                    () {
+                                                      if (!mounted) return;
+                                                      setState(() {
+                                                        _accountCopied = false;
+                                                      });
+                                                    },
+                                                  );
+                                                  ScaffoldMessenger.of(
+                                                    context,
+                                                  ).showSnackBar(
+                                                    const SnackBar(
+                                                      content: Text(
+                                                        'Número de cuenta copiado',
+                                                      ),
+                                                      duration: Duration(
+                                                        seconds: 2,
+                                                      ),
+                                                    ),
+                                                  );
                                                 },
+                                                style: TextButton.styleFrom(
+                                                  padding:
+                                                      const EdgeInsets.symmetric(
+                                                        horizontal: 10,
+                                                        vertical: 6,
+                                                      ),
+                                                  minimumSize: Size.zero,
+                                                  tapTargetSize:
+                                                      MaterialTapTargetSize
+                                                          .shrinkWrap,
+                                                ),
+                                                child: Text(
+                                                  _accountCopied
+                                                      ? 'Copiado'
+                                                      : 'Copiar',
+                                                  style: TextStyle(
+                                                    fontSize: 12,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: _accountCopied
+                                                        ? Colors.green.shade700
+                                                        : primaryColor,
+                                                  ),
+                                                ),
                                               ),
                                             ],
                                           ),
@@ -813,6 +875,28 @@ class _RaffleDetailPageState extends State<RaffleDetailPage> {
                                             style: const TextStyle(
                                               fontSize: 13,
                                               fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 12),
+                                          Container(
+                                            width: double.infinity,
+                                            padding: const EdgeInsets.all(10),
+                                            decoration: BoxDecoration(
+                                              color: const Color(0xFFFFEBEE),
+                                              borderRadius:
+                                                  BorderRadius.circular(10),
+                                              border: Border.all(
+                                                color: const Color(0xFFEF9A9A),
+                                              ),
+                                            ),
+                                            child: const Text(
+                                              'NOTA: COMO REFERENCIA O DESCRIPCION, COLOCA TU NOMBRE Y APELLIDO Y SI EL DEPOSITO LO HACES A NOMBRE DE OTRA PERSONA, COLOCA EL NOMBRE DE ESA PERSONA',
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                height: 1.4,
+                                                fontWeight: FontWeight.w800,
+                                                color: Color(0xFFC62828),
+                                              ),
                                             ),
                                           ),
                                         ],
@@ -1271,6 +1355,7 @@ class _RaffleDetailPageState extends State<RaffleDetailPage> {
               onTap: () {
                 setState(() {
                   _selectedBank = bank;
+                  _accountCopied = false;
                 });
               },
               child: Container(
@@ -1460,7 +1545,11 @@ class _RaffleDetailPageState extends State<RaffleDetailPage> {
                   minHeight: 10,
                   backgroundColor: Colors.grey.shade200,
                   valueColor: AlwaysStoppedAnimation<Color>(
-                    percent > 0.7 ? kGoldColor : kPrimaryColor,
+                    percent > 0.9
+                        ? const Color(0xFFDC2626)
+                        : percent > 0.7
+                        ? kGoldColor
+                        : kPrimaryColor,
                   ),
                 ),
               ),
@@ -2223,7 +2312,11 @@ class _RaffleDetailPageState extends State<RaffleDetailPage> {
                     minHeight: 10,
                     backgroundColor: Colors.grey.shade200,
                     valueColor: AlwaysStoppedAnimation<Color>(
-                      percent > 0.7 ? kGoldColor : kPrimaryColor,
+                      percent > 0.9
+                          ? const Color(0xFFDC2626)
+                          : percent > 0.7
+                          ? kGoldColor
+                          : kPrimaryColor,
                     ),
                   ),
                 ),
